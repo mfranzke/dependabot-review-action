@@ -68,6 +68,21 @@ function pnpmImporterDependencies(lockfile: UnknownRecord): Map<string, { versio
   return result;
 }
 
+/** Maps package name to the set of resolved versions listed in the lockfile `packages` section. */
+function pnpmPackageVersions(lockfile: UnknownRecord): Map<string, Set<string>> {
+  const result = new Map<string, Set<string>>();
+  for (const rawKey of Object.keys(object(lockfile.packages))) {
+    const id = rawKey.replace(/^\//, "");
+    const separator = id.lastIndexOf("@");
+    if (separator <= 0) continue;
+    const version = cleanPnpmVersion(id.slice(separator + 1));
+    if (/^(link|workspace|file):|^https?:/.test(version)) continue;
+    const name = id.slice(0, separator);
+    (result.get(name) ?? result.set(name, new Set()).get(name)!).add(version);
+  }
+  return result;
+}
+
 export interface PnpmFeatures {
   lockfileVersion?: string;
   pnpmMajor?: number;
@@ -170,6 +185,22 @@ export function detectPnpmUpdates(base: string, head: string, path = "pnpm-lock.
 
   // Catalog versions in the lockfile resolve to concrete versions; attribute them to the workspace file authors edit.
   collectCatalogUpdates(grouped, baseLock, headLock, ["pnpm-workspace.yaml", path]);
+
+  // Transitive bumps only change the `packages` section, so compare resolved package versions by name.
+  const beforePackages = pnpmPackageVersions(baseLock);
+  const afterPackages = pnpmPackageVersions(headLock);
+  for (const [name, current] of afterPackages) {
+    const previous = beforePackages.get(name);
+    if (!previous) continue;
+    const removed = [...previous].filter((version) => !current.has(version));
+    const added = [...current].filter((version) => !previous.has(version));
+    // ponytail: only pair unambiguous one-to-one bumps; multi-version changes need a smarter match.
+    if (removed.length !== 1 || added.length !== 1) continue;
+    const identity = `${name}\0${removed[0]}\0${added[0]}`;
+    if (!grouped.has(identity)) {
+      grouped.set(identity, { kind: "npm", name, previousVersion: removed[0]!, newVersion: added[0]!, manifests: [path] });
+    }
+  }
   return [...grouped.values()];
 }
 

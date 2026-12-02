@@ -118,3 +118,11 @@ test("merges manifest ranges into resolved lockfile updates", () => {
 test("tolerates non-mapping lines in pnpm YAML", () => {
   assert.doesNotThrow(() => detectPnpmUpdates("lockfileVersion: '9.0'\ninvalid", "lockfileVersion: '9.0'"));
 });
+
+test("detects transitive pnpm bumps that only change the packages section", () => {
+  const lock = (version: string) => `lockfileVersion: '9.0'\nimporters:\n  .: {}\npackages:\n  tar@${version}:\n    resolution: {integrity: x}\n`;
+  const updates = detectPnpmUpdates(lock("7.5.22"), lock("7.5.24"));
+  assert.deepEqual(updates, [
+    { kind: "npm", name: "tar", previousVersion: "7.5.22", newVersion: "7.5.24", manifests: ["pnpm-lock.yaml"] },
+  ]);
+});
